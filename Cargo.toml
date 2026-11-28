@@ -15,3 +15,4 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_log",
     "bevy_render",
 ] }
+libloading = "0.9.1"
