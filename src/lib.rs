@@ -15,47 +15,6 @@
 ///     trigger.capture();
 /// }
 /// ```
-//! Provides a plugin to integrate renderdoc capture directly into Bevy's rendering engine.
-//! # Examples
-//! ## No configuration
-//! With no configuration, a default hook is added that allows you to press `F10` to trigger a frame capture.
-//!
-//! ```no_run
-//! # use bevy::prelude::*;
-//! # use bevy_renderdoc_capture::*;
-//! # let mut app = App::new();
-//! app.add_plugins(RenderDocPlugin::default());
-//! ```
-//!
-//! ## With selected key code
-//! Alternatively, you can configure which key the hook uses:
-//!
-//! ```no_run
-//! # use bevy::prelude::*;
-//! # use bevy_renderdoc_capture::*;
-//! # let mut app = App::new();
-//! app.add_plugins(RenderDocPlugin::new_with_trigger_key(KeyCode::F12));
-//! ```
-//!
-//! ## Without default hook
-//! Or you can bring your own hook using [RenderDocTrigger].
-//!
-//! ```no_run
-//! # use bevy::prelude::*;
-//! # use bevy_renderdoc_capture::*;
-//! # let mut app = App::new();
-//! app.add_plugins(RenderDocPlugin::new_without_trigger());
-//! app.add_systems(Update, my_system);
-//!
-//! // ...
-//!
-//! pub fn my_system(trigger: Res<RenderDocTrigger>) {
-//!
-//!     // Do some checks...
-//!
-//!     trigger.capture();
-//! }
-//! ```
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
