@@ -1,8 +1,9 @@
-/// Resource for triggering a renderdoc capture using [RenderDocTrigger::capture].
-///
-/// Triggers are handled during [ExtractSchedule] and you should enable capture prior.
-///
-
+//! In-app RenderDoc captures for Bevy.
+//!
+//! Call [`enable_renderdoc_early()`] as the first thing in `main()`, before
+//! `App::new()`, then add [`RenderDocPlugin`] to the app. The early call is
+//! required: RenderDoc must hook the graphics API before Bevy creates the
+//! wgpu/Vulkan device, which happens in `RenderPlugin::build()`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -15,25 +16,54 @@ use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems};
 
 type RenderDoc = renderdoc::RenderDoc<renderdoc::V100>;
 
-/// Keeps `renderdoc.dll` mapped for the lifetime of the process. `renderdoc`'s
-/// `V100::load()` only looks for an *already loaded* module, so loading the DLL
-/// ourselves is what lets a plain `cargo run` (or the exe launched by hand)
-/// use the in-app capture API without going through the RenderDoc UI.
+/// Keeps `renderdoc.dll` (or `librenderdoc.so`) mapped for the entire process.
+///
+/// RenderDoc installs its graphics-API hooks when the module is loaded. Those
+/// hooks must be in place *before* the wgpu/Vulkan device is created. A device
+/// created beforehand is invisible to RenderDoc: the in-app API still accepts
+/// `start_frame_capture`/`end_frame_capture`, but no `.rdc` file is written.
 static RENDERDOC_LIB: OnceLock<libloading::Library> = OnceLock::new();
 
-/// Try to load RenderDoc into this process before the graphics API is created.
+/// Load RenderDoc into this process so it can hook device creation.
 ///
-/// When the app *is* launched by RenderDoc the module is already present and
-/// `RenderDoc::new()` finds it on its own; loading it again is harmless. On
-/// Windows we probe the usual install locations (plus an explicit
-/// `RENDERDOC_PATH` override and the exe's own folder) because RenderDoc does
-/// not add its DLL directory to `PATH`.
-fn ensure_renderdoc_loaded() -> bool {
+/// **Call this as the very first thing in `main()`, before `App::new()`.**
+/// In particular, calling it from a plugin's `build()` is too late with Bevy
+/// 0.20: `RenderPlugin::build()` has already created the wgpu device by then.
+/// The hook registers and F10 is delivered, but no capture file is produced.
+///
+/// The call is idempotent; once the module is mapped, later calls return
+/// immediately. If the process was launched from the RenderDoc UI the module
+/// is already present and loading it here again is harmless.
+///
+/// Returns `true` if a RenderDoc module is mapped into the process, `false` if
+/// none of the known locations worked (captures then only work if RenderDoc
+/// injected itself, e.g. through the UI or a Vulkan layer).
+///
+/// Windows locations, in order: `RENDERDOC_PATH` (either the DLL itself or its
+/// directory), the two standard Program Files install paths, the executable's
+/// own directory, and finally the OS `PATH` search. On non-Windows targets the
+/// equivalent `librenderdoc.so` names are probed.
+///
+/// Callers that want to opt out (for example when launching through the
+/// RenderDoc UI) should skip this call behind their own configuration, e.g. an
+/// environment variable checked in `main()`.
+///
+/// # Example
+///
+/// ```no_run
+/// bevy_renderdoc_capture::enable_renderdoc_early();
+///
+/// let mut app = bevy::app::App::new();
+/// // ... add your plugins, including `RenderDocPlugin`
+/// app.run();
+/// ```
+pub fn enable_renderdoc_early() -> bool {
+    if RENDERDOC_LIB.get().is_some() {
+        return true;
+    }
+
     #[cfg(windows)]
     {
-        if RENDERDOC_LIB.get().is_some() {
-            return true;
-        }
         let mut candidates: Vec<PathBuf> = Vec::new();
         if let Some(dir) = std::env::var_os("RENDERDOC_PATH") {
             let dir = PathBuf::from(dir);
@@ -41,33 +71,61 @@ fn ensure_renderdoc_loaded() -> bool {
             candidates.push(dir);
         }
         candidates.push(PathBuf::from(r"C:\Program Files\RenderDoc\renderdoc.dll"));
-        candidates.push(PathBuf::from(r"C:\Program Files (x86)\RenderDoc\renderdoc.dll"));
+        candidates.push(PathBuf::from(
+            r"C:\Program Files (x86)\RenderDoc\renderdoc.dll",
+        ));
         if let Ok(exe) = std::env::current_exe() {
             if let Some(dir) = exe.parent() {
                 candidates.push(dir.join("renderdoc.dll"));
             }
         }
         for path in candidates {
-            // SAFETY: loading a library has no Rust-side side effects; we keep
-            // the handle in the static above so it is never unloaded.
+            // SAFETY: loading a library has no Rust-side side effects; the
+            // handle is kept in the static above so it is never unloaded.
             if let Ok(lib) = unsafe { libloading::Library::new(&path) } {
-                let _ = RENDERDOC_LIB.set(lib);
+                keep_mapped(lib);
                 return true;
             }
         }
         // Last resort: let the OS search PATH.
-        // SAFETY: see above.
         if let Ok(lib) = unsafe { libloading::Library::new("renderdoc.dll") } {
-            let _ = RENDERDOC_LIB.set(lib);
+            keep_mapped(lib);
             return true;
         }
-        false
     }
+
     #[cfg(not(windows))]
     {
-        // On Linux/Android RenderDoc is injected via a Vulkan/GL layer; there
-        // is no single well-known library path to load from here.
-        false
+        // RenderDoc also ships `librenderdoc.so`. The UI-launched Vulkan-layer
+        // route works without this, but self-loading the library enables the
+        // in-app API for plain process launches too.
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Some(dir) = std::env::var_os("RENDERDOC_PATH") {
+            candidates.push(PathBuf::from(dir).join("librenderdoc.so"));
+        }
+        candidates.push(PathBuf::from("/usr/lib/librenderdoc.so"));
+        candidates.push(PathBuf::from("/usr/local/lib/librenderdoc.so"));
+        for path in candidates {
+            // SAFETY: see above.
+            if let Ok(lib) = unsafe { libloading::Library::new(&path) } {
+                keep_mapped(lib);
+                return true;
+            }
+        }
+        if let Ok(lib) = unsafe { libloading::Library::new("librenderdoc.so") } {
+            keep_mapped(lib);
+            return true;
+        }
+    }
+
+    false
+}
+
+/// Store the handle, or drop it if another thread won the race (the module is
+/// still mapped in that case).
+fn keep_mapped(lib: libloading::Library) {
+    if let Err(lib) = RENDERDOC_LIB.set(lib) {
+        drop(lib);
     }
 }
 
@@ -79,6 +137,9 @@ struct RenderDocData {
 }
 
 /// The RenderDoc capture plugin.
+///
+/// Add this after `DefaultPlugins`. The RenderDoc module itself must be
+/// loaded earlier with [`enable_renderdoc_early()`], before `App::new()`.
 pub struct RenderDocPlugin {
     key_code: Option<KeyCode>,
 }
@@ -122,7 +183,18 @@ impl RenderDocPlugin {
 
 impl Plugin for RenderDocPlugin {
     fn build(&self, app: &mut bevy::app::App) {
-        let loaded_here = ensure_renderdoc_loaded();
+        // Fallback for apps that skip the explicit early load. By this point
+        // `RenderPlugin::build()` has already created the device, so warn: the
+        // API will work but captures may silently produce no file.
+        let was_loaded = RENDERDOC_LIB.get().is_some();
+        let loaded_here = enable_renderdoc_early();
+        if loaded_here && !was_loaded {
+            warn!(
+                "RenderDoc was loaded from `RenderDocPlugin::build()`, which is too late to hook \
+                 wgpu/Vulkan device creation in Bevy 0.20. Captures may register but produce no \
+                 file. Call `enable_renderdoc_early()` at the start of `main()`, before `App::new()`."
+            );
+        }
         let renderdoc = match RenderDoc::new() {
             Ok(r) => r,
             Err(e) => {
