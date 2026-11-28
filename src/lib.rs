@@ -47,7 +47,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::{ptr::null, sync::Mutex};
 
 use bevy::prelude::*;
-use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSet};
+use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems};
 
 type RenderDoc = renderdoc::RenderDoc<renderdoc::V100>;
 
@@ -137,8 +137,8 @@ impl Plugin for RenderDocPlugin {
         sub_app.add_systems(
             Render,
             after_render_end_capture
-                .after(RenderSet::Render)
-                .before(RenderSet::Cleanup),
+                .after(RenderSystems::Render)
+                .before(RenderSystems::Cleanup),
         );
 
         let is_capture_active = Arc::new(AtomicBool::new(false));
