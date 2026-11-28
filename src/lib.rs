@@ -121,15 +121,18 @@ impl Plugin for RenderDocPlugin {
         let renderdoc = match RenderDoc::new() {
             Ok(r) => r,
             Err(e) => {
-                debug!(
-                    "Renderdoc could not be loaded, not registering capture hook: {}",
-                    e
-                );
+                error!("RenderDoc could not be loaded, not registering capture hook: {}", e);
                 return;
             }
         };
 
-        info!("Renderdoc available, registering capture hook");
+        info!("RenderDoc available, registering capture hook");
+
+        let is_capture_active = Arc::new(AtomicBool::new(false));
+
+        app.insert_resource(RenderDocTrigger {
+            is_capture_active: is_capture_active.clone(),
+        });
 
         let sub_app = app.sub_app_mut(RenderApp);
 
@@ -140,8 +143,6 @@ impl Plugin for RenderDocPlugin {
                 .after(RenderSystems::Render)
                 .before(RenderSystems::Cleanup),
         );
-
-        let is_capture_active = Arc::new(AtomicBool::new(false));
 
         sub_app.insert_resource(RenderDocData {
             capture_requested: is_capture_active,
