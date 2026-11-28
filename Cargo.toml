@@ -9,6 +9,11 @@ license = "MIT OR Apache-2.0"
 description = "Simple module for adding a RenderDoc application capture hook to Bevy apps."
 repository = "https://github.com/transcendental-experiences/bevy-renderdoc-capture"
 
+[features]
+# Adds an automatic F9 keybind that captures several consecutive frames.
+# Without it, multi-frame capture is still available via RenderDocTrigger::capture_frames().
+consecutive_keybind = []
+
 [dependencies]
 renderdoc = "0.12.1"
 bevy = { version = "0.20.1", default-features = false, features = [
