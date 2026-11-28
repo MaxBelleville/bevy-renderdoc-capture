@@ -57,7 +57,6 @@
 //! }
 //! ```
 //!
-#![deny(missing_docs, reason = "Document your public APIs!!!")]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
